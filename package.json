@@ -1,0 +1,35 @@
+{
+  "name": "ask-pi",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TAOMA-06/ask-pi.git"
+  },
+  "homepage": "https://github.com/TAOMA-06/ask-pi",
+  "bugs": {
+    "url": "https://github.com/TAOMA-06/ask-pi/issues"
+  },
+  "type": "module",
+  "description": "Ask Pi which commands, extensions, or skills fit your current situation — isolated side-channel router with on-demand doc lookup.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "ask-pi",
+    "skills",
+    "router"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts"
+  }
+}
