@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { basename } from "node:path";
 import { formatCommandForEditor, type ModelStreamRegistry, runAdvisorTurn } from "./advisor.ts";
+import { type AskPiLocale, detectAskPiLocale, localized } from "./i18n.ts";
 import type {
 	AskPiOverlayResult,
 	AskPiSavedCardData,
@@ -30,6 +31,7 @@ export interface OpenAskPiOverlayParams {
 	model: Model<string>;
 	snapshot: RuntimeCapabilitySnapshot;
 	initialQuestion?: string;
+	locale?: AskPiLocale;
 	onSaveCard: (turn: AskPiTurn) => void;
 }
 
@@ -72,6 +74,7 @@ function viewportSlice(
 	scroll: number,
 	maxRows: number,
 	theme: Theme,
+	locale: AskPiLocale,
 ): { visible: string[]; scroll: number } {
 	if (lines.length <= maxRows) {
 		return { visible: [...lines], scroll: 0 };
@@ -83,9 +86,9 @@ function viewportSlice(
 	const below = lines.length - (clampedScroll + viewRows);
 	return {
 		visible: [
-			above > 0 ? theme.fg("dim", `  ↑ 上面还有 ${above} 行`) : "",
+			above > 0 ? theme.fg("dim", localized(locale, `  ↑ ${above} lines above`, `  ↑ 上面还有 ${above} 行`)) : "",
 			...slice,
-			below > 0 ? theme.fg("dim", `  ↓ 下面还有 ${below} 行`) : "",
+			below > 0 ? theme.fg("dim", localized(locale, `  ↓ ${below} lines below`, `  ↓ 下面还有 ${below} 行`)) : "",
 		],
 		scroll: clampedScroll,
 	};
@@ -93,6 +96,7 @@ function viewportSlice(
 
 export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<AskPiOverlayResult> {
 	const { ctx, model, snapshot, initialQuestion, onSaveCard } = params;
+	let locale = params.locale ?? detectAskPiLocale(initialQuestion, snapshot.locale);
 
 	return ctx.ui.custom<AskPiOverlayResult>(
 		(tui, theme, _keybindings, done) => {
@@ -101,7 +105,7 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 			let currentTurn: AskPiTurn | undefined;
 			let streamingQuestion = initialQuestion ?? "";
 			let streamingText = "";
-			let statusLine = "正在检索能力目录...";
+			let statusLine = localized(locale, "Searching the capability catalog...", "正在检索能力目录...");
 			let scrollOffset = 0;
 			let actionCursor = 0;
 			let cardSavedForTurn = false;
@@ -126,6 +130,7 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 			const startQuestion = (rawQuestion: string) => {
 				const question = rawQuestion.trim();
 				if (!question) return;
+				locale = detectAskPiLocale(question, snapshot.locale);
 
 				activeAbort?.abort();
 				const controller = new AbortController();
@@ -135,7 +140,7 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 				syncEditorFocus();
 				streamingQuestion = question;
 				streamingText = "";
-				statusLine = "正在思考并检索匹配能力...";
+				statusLine = localized(locale, "Thinking and matching capabilities...", "正在思考并检索匹配能力...");
 				scrollOffset = Number.MAX_SAFE_INTEGER;
 				actionCursor = 0;
 				cardSavedForTurn = false;
@@ -145,6 +150,7 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 					model,
 					modelRegistry: ctx.modelRegistry as unknown as ModelStreamRegistry,
 					snapshot,
+					locale,
 					history,
 					question,
 					signal: controller.signal,
@@ -210,8 +216,6 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 			if (initialQuestion) {
 				startQuestion(initialQuestion);
 			}
-
-			const envSummary = `${basename(snapshot.cwd)} · ${snapshot.builtins.length} 内置 · ${snapshot.extensionCommands.length} 插件命令 · ${snapshot.skills.length} skills`;
 
 			const component: Component & Focusable & { dispose(): void } = {
 				get focused(): boolean {
@@ -358,14 +362,15 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 
 					const safeWidth = Math.max(24, width);
 					const innerWidth = Math.max(16, safeWidth - 2);
+					const envSummary = `${basename(snapshot.cwd)} · ${snapshot.builtins.length} ${localized(locale, "built-ins", "内置")} · ${snapshot.extensionCommands.length} ${localized(locale, "extension commands", "插件命令")} · ${snapshot.skills.length} skills`;
 					const addLine = (out: string[], text: string) => {
 						out.push(truncateToWidth(text, safeWidth));
 					};
 
 					const lines: string[] = [];
 					const topTitle = mode === "input" && currentTurn
-						? " ask-pi · 继续追问 "
-						: " ask-pi · Pi 能力顾问（侧通道 · 不进上下文） ";
+						? localized(locale, " ask-pi · Follow-up ", " ask-pi · 继续追问 ")
+						: localized(locale, " ask-pi · Pi capability advisor (side channel · no context pollution) ", " ask-pi · Pi 能力顾问（侧通道 · 不进上下文） ");
 					const ruleLen = Math.max(2, safeWidth - visibleWidth(topTitle) - 1);
 					addLine(lines, theme.fg("accent", `─${topTitle}${"─".repeat(ruleLen)}`));
 					addLine(lines, theme.fg("dim", ` ${envSummary} | ${snapshot.modelLabel}`));
@@ -373,22 +378,26 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 					if (mode === "input") {
 						lines.push("");
 						if (currentTurn && !currentTurn.error) {
-							addLine(lines, theme.fg("muted", ` 上一问：${currentTurn.question}`));
+							addLine(lines, theme.fg("muted", localized(locale, ` Previous question: ${currentTurn.question}`, ` 上一问：${currentTurn.question}`)));
 							lines.push("");
 						}
-						addLine(lines, theme.fg("text", " 描述你当前的处境或想做的事（例如：权限一直拦截怎么调整审查模式）："));
+						addLine(lines, theme.fg("text", localized(
+							locale,
+							" Describe your situation or goal (for example: how do I change review mode when permissions keep blocking me?):",
+							" 描述你当前的处境或想做的事（例如：权限一直拦截怎么调整审查模式）：",
+						)));
 						lines.push("");
 						for (const edLine of editor.render(innerWidth)) {
 							addLine(lines, ` ${edLine}`);
 						}
 						lines.push("");
 						const hint = currentTurn
-							? " Enter 发送追问 • Esc 返回上一条回答"
-							: " Enter 发送 • Esc 关闭";
+							? localized(locale, " Enter Send follow-up • Esc Back to previous answer", " Enter 发送追问 • Esc 返回上一条回答")
+							: localized(locale, " Enter Send • Esc Close", " Enter 发送 • Esc 关闭");
 						addLine(lines, theme.fg("dim", hint));
 					} else if (mode === "streaming") {
 						lines.push("");
-						addLine(lines, theme.fg("accent", ` 问：${streamingQuestion}`));
+						addLine(lines, theme.fg("accent", localized(locale, ` Question: ${streamingQuestion}`, ` 问：${streamingQuestion}`)));
 						addLine(lines, theme.fg("warning", ` ⏳ ${statusLine}`));
 						lines.push("");
 
@@ -396,23 +405,27 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 						const maxContentRows = Math.max(4, overlayBudget - 8);
 						const bodyLines = streamingText
 							? wrapContentLines(streamingText, innerWidth).map((l) => ` ${l}`)
-							: [theme.fg("dim", " （等待模型响应...）")];
-						const sliced = viewportSlice(bodyLines, scrollOffset, maxContentRows, theme);
+							: [theme.fg("dim", localized(locale, " (Waiting for the model...)", " （等待模型响应...）"))];
+						const sliced = viewportSlice(bodyLines, scrollOffset, maxContentRows, theme, locale);
 						scrollOffset = sliced.scroll;
 						for (const line of sliced.visible) {
 							addLine(lines, line);
 						}
 						lines.push("");
-						addLine(lines, theme.fg("dim", " ↑↓ 滚动 • Esc 取消请求"));
+						addLine(lines, theme.fg("dim", localized(locale, " ↑↓ Scroll • Esc Cancel request", " ↑↓ 滚动 • Esc 取消请求")));
 					} else {
 						const turn = currentTurn!;
 						lines.push("");
-						addLine(lines, theme.fg("accent", ` 问：${turn.question}`));
+						addLine(lines, theme.fg("accent", localized(locale, ` Question: ${turn.question}`, ` 问：${turn.question}`)));
 						if (turn.docsRead.length > 0) {
-							addLine(lines, theme.fg("dim", ` 已查文档：${turn.docsRead.join(", ")}`));
+							addLine(lines, theme.fg("dim", localized(locale, ` Documents read: ${turn.docsRead.join(", ")}`, ` 已查文档：${turn.docsRead.join(", ")}`)));
 						}
 						if (cardSavedForTurn) {
-							addLine(lines, theme.fg("success", " ✓ 已保存到当前屏幕记录（不会进入主模型上下文）"));
+							addLine(lines, theme.fg("success", localized(
+								locale,
+								" ✓ Saved to the current screen record (not added to main-model context)",
+								" ✓ 已保存到当前屏幕记录（不会进入主模型上下文）",
+							)));
 						}
 						lines.push("");
 
@@ -423,13 +436,13 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 						const maxContentRows = Math.max(5, overlayBudget - headerFooterRows);
 
 						if (turn.error) {
-							for (const line of wrapContentLines(`请求失败：${turn.error}`, innerWidth)) {
+							for (const line of wrapContentLines(localized(locale, `Request failed: ${turn.error}`, `请求失败：${turn.error}`), innerWidth)) {
 								addLine(lines, theme.fg("error", ` ${line}`));
 							}
 						} else {
-							const rawAnswerLines = wrapContentLines(turn.answer || "（无返回内容）", innerWidth)
+							const rawAnswerLines = wrapContentLines(turn.answer || localized(locale, "(No response)", "（无返回内容）"), innerWidth)
 								.map((l) => ` ${l}`);
-							const sliced = viewportSlice(rawAnswerLines, scrollOffset, maxContentRows, theme);
+							const sliced = viewportSlice(rawAnswerLines, scrollOffset, maxContentRows, theme, locale);
 							scrollOffset = sliced.scroll;
 							for (const line of sliced.visible) {
 								addLine(lines, line);
@@ -438,7 +451,11 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 
 						if (actions.length > 0) {
 							lines.push("");
-							addLine(lines, theme.fg("muted", " 推荐入口（Enter / 数字键 直接填入主输入框）："));
+							addLine(lines, theme.fg("muted", localized(
+								locale,
+								" Recommended entry points (Enter / number keys fill the main input):",
+								" 推荐入口（Enter / 数字键 直接填入主输入框）：",
+							)));
 							for (let i = 0; i < actions.length; i++) {
 								const act = actions[i];
 								const selected = i === actionCursor;
@@ -452,8 +469,8 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 
 						lines.push("");
 						const hints = actions.length > 0
-							? " ↑↓ 选命令 • Enter 填入 • j/k 滚屏 • f 追问 • s 存卡片 • Esc 关闭"
-							: " ↑↓/j/k 滚屏 • f 追问 • s 存卡片 • Esc 关闭";
+							? localized(locale, " ↑↓ Select • Enter Fill • j/k Scroll • f Follow-up • s Save card • Esc Close", " ↑↓ 选命令 • Enter 填入 • j/k 滚屏 • f 追问 • s 存卡片 • Esc 关闭")
+							: localized(locale, " ↑↓/j/k Scroll • f Follow-up • s Save card • Esc Close", " ↑↓/j/k 滚屏 • f 追问 • s 存卡片 • Esc 关闭");
 						addLine(lines, theme.fg("dim", hints));
 					}
 
@@ -476,7 +493,7 @@ export async function openAskPiOverlay(params: OpenAskPiOverlayParams): Promise<
 			},
 			blocked: {
 				kind: "question",
-				message: "ask-pi 正在运行",
+				message: localized(locale, "ask-pi is running", "ask-pi 正在运行"),
 			},
 		},
 	);
@@ -489,6 +506,7 @@ export function renderSavedCard(
 ): Component | undefined {
 	const data = entry.data;
 	if (!data) return undefined;
+	const locale = data.locale ?? detectAskPiLocale(data.question);
 
 	return {
 		invalidate() {},
@@ -502,8 +520,8 @@ export function renderSavedCard(
 				return theme.bg("customMessageBg", clipped);
 			};
 
-			lines.push(paintLine(theme.fg("borderAccent", "┌─ ") + theme.fg("customMessageLabel", "ask-pi（仅本地展示，不进入主模型上下文）") + theme.fg("dim", ` · ${data.modelLabel}`)));
-			for (const qLine of wrapContentLines(`问：${data.question}`, innerWidth)) {
+			lines.push(paintLine(theme.fg("borderAccent", "┌─ ") + theme.fg("customMessageLabel", localized(locale, "ask-pi (local display only; excluded from main-model context)", "ask-pi（仅本地展示，不进入主模型上下文）")) + theme.fg("dim", ` · ${data.modelLabel}`)));
+			for (const qLine of wrapContentLines(localized(locale, `Question: ${data.question}`, `问：${data.question}`), innerWidth)) {
 				lines.push(paintLine(theme.fg("accent", `│ ${qLine}`)));
 			}
 			lines.push(paintLine(theme.fg("borderMuted", "│")));
@@ -519,13 +537,22 @@ export function renderSavedCard(
 			}
 
 			if (!options.expanded && wrappedAnswer.length > collapsedLimit) {
-				const expandHint = options.keyHint("expandTools", "展开全部") || "展开全部";
-				lines.push(paintLine(theme.fg("dim", `│ ... 还有 ${wrappedAnswer.length - collapsedLimit} 行（${expandHint}）`)));
+				const expandDefault = localized(locale, "Expand all", "展开全部");
+				const expandHint = options.keyHint("expandTools", expandDefault) || expandDefault;
+				lines.push(paintLine(theme.fg("dim", localized(
+					locale,
+					`│ ... ${wrappedAnswer.length - collapsedLimit} more lines (${expandHint})`,
+					`│ ... 还有 ${wrappedAnswer.length - collapsedLimit} 行（${expandHint}）`,
+				))));
 			}
 
 			if (data.commands.length > 0) {
 				lines.push(paintLine(theme.fg("borderMuted", "│")));
-				lines.push(paintLine(theme.fg("muted", `│ 推荐入口：${data.commands.join("  ")}`)));
+				lines.push(paintLine(theme.fg("muted", localized(
+					locale,
+					`│ Recommended entry points: ${data.commands.join("  ")}`,
+					`│ 推荐入口：${data.commands.join("  ")}`,
+				))));
 			}
 
 			lines.push(paintLine(theme.fg("borderAccent", `└${"─".repeat(Math.max(2, safeWidth - 1))}`)));

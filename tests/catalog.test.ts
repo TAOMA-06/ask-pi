@@ -27,7 +27,7 @@ test("BUILTIN_COMMANDS covers essential Pi built-ins", () => {
 test("ensureNotesFile creates starter template once and preserves edits", () => {
 	const root = mkdtempSync(join(tmpdir(), "ask-pi-notes-"));
 	try {
-		const first = ensureNotesFile(root);
+		const first = ensureNotesFile(root, "zh");
 		assert.equal(first.created, true);
 		assert.equal(first.path, getNotesFilePath(root));
 		assert.ok(existsSync(first.path));
@@ -83,6 +83,7 @@ test("collectCapabilitySnapshot discovers skills, sibling docs, packages, shortc
 		writeFileSync(secretFile, "TOP_SECRET_TOKEN=12345", "utf8");
 
 		const snapshot = collectCapabilitySnapshot({
+			locale: "zh",
 			cwd,
 			agentDir,
 			commands: [
@@ -165,6 +166,7 @@ test("collectCapabilitySnapshot discovers skills, sibling docs, packages, shortc
 		const longFile = join(pkgDir, "README.md");
 		writeFileSync(longFile, "A".repeat(200), "utf8");
 		const bigSnap = collectCapabilitySnapshot({
+			locale: "zh",
 			cwd,
 			agentDir,
 			commands: [],
@@ -204,6 +206,7 @@ test("real ~/.pi/agent environment discovers auto-permission-system docs when in
 		const settingsRaw = readFileSync(join(realAgentDir, "settings.json"), "utf8");
 		const settings = JSON.parse(settingsRaw) as { packages?: Array<string | { source: string }> };
 		const snapshot = collectCapabilitySnapshot({
+			locale: "zh",
 			cwd: "/Users/taoma/Documents/Friday-home",
 			agentDir: realAgentDir,
 			commands: [

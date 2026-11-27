@@ -10,6 +10,7 @@ import type {
 	ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { formatCatalogForPrompt, readAllowlistedDoc } from "./catalog.ts";
+import { type AskPiLocale, detectAskPiLocale, localized } from "./i18n.ts";
 import type {
 	AskPiTurn,
 	CommandKind,
@@ -23,13 +24,13 @@ const MAX_ACTIONS = 8;
 export const READ_DOC_TOOL: Tool = {
 	name: "read_capability_doc",
 	description:
-		"按目录中列出的 doc_id 读取某个 skill 或插件的详细文档（如 SKILL.md、llms.txt、README.md）。在解释具体模式、参数、子命令或流程前务必先调用此工具核实。",
+		"Read detailed documentation for a skill or extension using a doc_id listed in the catalog (for example SKILL.md, llms.txt, or README.md). Always verify specific modes, parameters, subcommands, shortcuts, and workflows with this tool.",
 	parameters: {
 		type: "object",
 		properties: {
 			doc_id: {
 				type: "string",
-				description: "目录中括号里列出的文档 ID，例如 pkg:auto-permission-system/llms.txt 或 skill:ask-matt",
+				description: "A document ID listed in parentheses in the catalog, such as pkg:auto-permission-system/llms.txt or skill:ask-matt",
 			},
 		},
 		required: ["doc_id"],
@@ -51,6 +52,7 @@ export interface RunAdvisorTurnParams {
 	snapshot: RuntimeCapabilitySnapshot;
 	history: Message[];
 	question: string;
+	locale?: AskPiLocale;
 	signal?: AbortSignal;
 	onTextDelta?: (fullText: string) => void;
 	onStatus?: (status: string) => void;
@@ -61,8 +63,23 @@ export interface RunAdvisorTurnOutput {
 	messages: Message[];
 }
 
-export function buildAdvisorSystemPrompt(snapshot: RuntimeCapabilitySnapshot): string {
-	return `你是 ask-pi —— 专为当前 Pi 会话服务的能力路由顾问（设计理念参考 ask-matt）。
+const ENGLISH_SYSTEM_PROMPT = `You are ask-pi, a capability-routing advisor dedicated to the current Pi session (inspired by ask-matt).
+Your job is to recommend the most appropriate command, extension, skill, or workflow from the real installed-capability catalog below, based on the user's current situation.
+
+## Core rules (mandatory)
+1. **Read documentation before explaining details**: catalog summaries are for discovery only. Before explaining a command, extension, or skill's modes (for example the modes of \`/permission-mode\`), subcommands, parameters, shortcuts, or procedures, you **must call \`read_capability_doc\` with the matching \`doc_id\`** (such as \`llms.txt\`, \`SKILL.md\`, or \`README.md\`). Do not guess from memory.
+2. **Never invent capabilities**: recommend only built-in commands, extension commands, prompt templates, skills, and passive extensions that actually appear in the catalog. Never fabricate a \`/xxx\` command.
+3. **Be direct and concise**: answer in English and stay focused on the user's immediate question:
+   - Name the best **1-3** options and explain **which one**, **how to use it (modes/parameters)**, and **why it fits better than similar alternatives**.
+   - For a multi-step workflow, list the steps in order.
+   - If the best solution is a passive extension or tool without a slash command (such as \`pi-lsp\`, \`pi-memory\`, or \`checkpoint-pi\`), state whether it runs automatically or how to trigger it, plus any companion built-in command.
+4. **Required ending (for one-key input filling)**:
+   End the response with a separate section:
+   ### Recommended entry points
+   List 1-5 of the best executable slash commands or skills, most direct first, one per line using exactly:
+   - \`/command-name [optional arguments]\` — one-sentence purpose`;
+
+const CHINESE_SYSTEM_PROMPT = `你是 ask-pi —— 专为当前 Pi 会话服务的能力路由顾问（设计理念参考 ask-matt）。
 你的职责是根据用户描述的当前处境，从“下面列出的真实已安装能力目录”中，精准推荐最合适的命令、插件、skill 或工作流。
 
 ## 核心原则（必须严格遵守）
@@ -76,11 +93,17 @@ export function buildAdvisorSystemPrompt(snapshot: RuntimeCapabilitySnapshot): s
    在回答末尾务必单独附一个小节：
    ### 推荐入口
    每行严格使用如下格式列出 1~5 个最推荐的可执行斜杠命令或 skill（把最直接的一项放在第一行）：
-   - \`/命令名 [可选参数]\` — 一句话用途说明
+   - \`/命令名 [可选参数]\` — 一句话用途说明`;
 
+export function buildAdvisorSystemPrompt(
+	snapshot: RuntimeCapabilitySnapshot,
+	locale: AskPiLocale = snapshot.locale,
+): string {
+	const localizedSnapshot = snapshot.locale === locale ? snapshot : { ...snapshot, locale };
+	return `${locale === "zh" ? CHINESE_SYSTEM_PROMPT : ENGLISH_SYSTEM_PROMPT}
 ---
 
-${formatCatalogForPrompt(snapshot)}`;
+${formatCatalogForPrompt(localizedSnapshot)}`;
 }
 
 function extractTextFromAssistant(msg: AssistantMessage): string {
@@ -113,7 +136,7 @@ function normalizeCandidateCommand(
 	if (!resolvedName) return undefined;
 	const kind = snapshot.commandKinds.get(resolvedName) ?? "extension";
 
-	// Strip placeholder hints like <provider/model> or [可选参数] when preparing runnable command
+	// Strip placeholder hints like <provider/model> or [optional arguments] when preparing runnable command
 	const cleanedRest = rest
 		.replace(/^(\[[^\]]*\]|<[^>]*>)\s*/g, "")
 		.trim();
@@ -129,7 +152,7 @@ export function extractRecommendedActions(
 	const results: RecommendedAction[] = [];
 	const seenCommands = new Set<string>();
 
-	const sectionMatch = answerText.match(/^###\s*推荐入口\s*$([\s\S]*)/m);
+	const sectionMatch = answerText.match(/^###\s*(?:Recommended entry points|推荐入口)\s*$([\s\S]*)/m);
 	const primaryRegion = sectionMatch ? sectionMatch[1] : answerText;
 
 	const pushCandidate = (rawCmd: string, label?: string) => {
@@ -176,7 +199,11 @@ export function formatCommandForEditor(action: RecommendedAction): string {
 }
 
 export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunAdvisorTurnOutput> {
-	const systemPrompt = buildAdvisorSystemPrompt(params.snapshot);
+	const locale = params.locale ?? detectAskPiLocale(params.question, params.snapshot.locale);
+	const localizedSnapshot = params.snapshot.locale === locale
+		? params.snapshot
+		: { ...params.snapshot, locale };
+	const systemPrompt = buildAdvisorSystemPrompt(localizedSnapshot, locale);
 	const workingMessages: Message[] = [
 		...params.history,
 		{
@@ -215,7 +242,11 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 	};
 
 	for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-		params.onStatus?.(round === 0 ? "正在思考并检索匹配能力..." : "正在结合文档整理建议...");
+		params.onStatus?.(localized(
+			locale,
+			round === 0 ? "Thinking and matching capabilities..." : "Reviewing documentation and preparing advice...",
+			round === 0 ? "正在思考并检索匹配能力..." : "正在结合文档整理建议...",
+		));
 		const { msg, streamedText } = await streamOneRound(true);
 
 		if (msg.stopReason === "aborted" || params.signal?.aborted) {
@@ -238,7 +269,7 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 					answer: "",
 					actions: [],
 					docsRead,
-					error: msg.errorMessage || "模型请求失败",
+					error: msg.errorMessage || localized(locale, "Model request failed", "模型请求失败"),
 				},
 				messages: workingMessages,
 			};
@@ -255,7 +286,7 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 						role: "toolResult",
 						toolCallId: call.id,
 						toolName: call.name,
-						content: [{ type: "text", text: "缺少 doc_id 参数。" }],
+						content: [{ type: "text", text: localized(locale, "Missing doc_id parameter.", "缺少 doc_id 参数。") }],
 						isError: true,
 						timestamp: Date.now(),
 					};
@@ -263,8 +294,8 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 					continue;
 				}
 
-				params.onStatus?.(`正在查阅文档：${rawDocId}...`);
-				const docResult = readAllowlistedDoc(params.snapshot, rawDocId);
+				params.onStatus?.(localized(locale, `Reading documentation: ${rawDocId}...`, `正在查阅文档：${rawDocId}...`));
+				const docResult = readAllowlistedDoc(localizedSnapshot, rawDocId);
 				if (docResult.ok && !docsRead.includes(rawDocId)) {
 					docsRead.push(rawDocId);
 				}
@@ -278,7 +309,7 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 							type: "text",
 							text: docResult.ok
 								? `# ${docResult.title} (${docResult.id})\n\n${docResult.content}`
-								: docResult.error || "读取文档失败",
+								: docResult.error || localized(locale, "Failed to read document", "读取文档失败"),
 						},
 					],
 					isError: !docResult.ok,
@@ -302,7 +333,7 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 	}
 
 	// Safety net: if tool rounds exhausted, force a final answer without tools.
-	params.onStatus?.("正在生成最终建议...");
+	params.onStatus?.(localized(locale, "Generating final advice...", "正在生成最终建议..."));
 	const { msg: finalMsg, streamedText: finalStreamed } = await streamOneRound(false);
 	if (finalMsg.stopReason === "aborted" || params.signal?.aborted) {
 		return {
@@ -323,7 +354,7 @@ export async function runAdvisorTurn(params: RunAdvisorTurnParams): Promise<RunA
 				answer: "",
 				actions: [],
 				docsRead,
-				error: finalMsg.errorMessage || "模型请求失败",
+				error: finalMsg.errorMessage || localized(locale, "Model request failed", "模型请求失败"),
 			},
 			messages: workingMessages,
 		};

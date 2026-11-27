@@ -1,95 +1,97 @@
 # ask-pi
 
-面向 [Pi coding agent](https://github.com/badlogic/pi-mono) 的交互式能力路由插件。  
-设计思路源自 `ask-matt`：当你记不清当前环境中有哪些插件、内置命令、skills 或工作流时，直接问 `/ask-pi`。
+[简体中文](README.zh-CN.md)
 
-## 功能
+An interactive capability router for the [Pi coding agent](https://github.com/badlogic/pi-mono).
+Inspired by `ask-matt`, it helps you use `/ask-pi` when you cannot remember which extensions, built-in commands, skills, or workflows are available in your current environment.
 
-- **实时能力目录**：动态读取 Pi 内置命令、插件命令、Prompt 模板、已加载 skills、被动增强插件和可用工具。
-- **文档优先**：遇到具体命令、skill 或插件时，只读取目录中允许的 `SKILL.md`、`llms.txt`、`README.md` 等文档，再给出建议，不凭记忆猜参数。
-- **独立侧通道**：复用当前会话已选择的模型，但不读取主会话聊天记录，不将问答写入主模型上下文。
-- **可执行推荐**：浮窗提取并校验可用的斜杠命令，支持一键填入 Pi 主输入框。
-- **个人速查笔记**：可通过 `~/.pi/agent/ask-pi/notes.md` 补充个人快捷键、偏好流程和常用习惯。
+The GitHub-distributed version uses English by default. It automatically switches to Chinese when the question contains Chinese text.
 
-## 环境要求
+## Features
 
-- 已安装并可运行 Pi coding agent。
-- 当前会话已选择模型；可先运行 `/model`。
-- Node.js（用于运行仓库测试）。
+- **Live capability catalog**: discovers Pi built-in commands, extension commands, prompt templates, loaded skills, passive extensions, and available tools.
+- **Documentation first**: verifies command details against allowlisted `SKILL.md`, `llms.txt`, `README.md`, and related documents instead of guessing.
+- **Isolated side channel**: reuses the model selected for the current session without reading the main conversation or writing ask-pi exchanges into its context.
+- **Actionable recommendations**: validates recommended slash commands and can insert a selected command into Pi's main editor.
+- **Personal quick-reference notes**: use `~/.pi/agent/ask-pi/notes.md` for shortcuts, preferred workflows, and personal reminders.
 
-## 安装
+## Requirements
 
-### 从 GitHub 安装
+- A working installation of Pi coding agent.
+- A model selected for the current session; run `/model` first if needed.
+- Node.js to run the repository tests.
+
+## Installation
+
+### From GitHub
 
 ```bash
 pi install https://github.com/TAOMA-06/ask-pi.git
 ```
 
-### 从本地目录安装
+### From a local directory
 
-克隆仓库后，在仓库根目录运行：
+After cloning this repository, run the following from its root:
 
 ```bash
 pi install .
 ```
 
-如果 Pi 已处于打开状态，安装后运行一次：
+If Pi is already open, reload once after installation:
 
 ```text
 /reload
 ```
 
-## 使用方法
+## Usage
 
-### 直接提问
+Ask a question directly:
 
 ```text
-/ask-pi 现在一直被权限拦住，怎么调整审查模式？
+/ask-pi How can I adjust the review mode when permissions keep blocking me?
 ```
 
-### 打开问答输入框
+Open the question dialog:
 
 ```text
 /ask-pi
 ```
 
-### 查看或初始化个人速查笔记
+View or initialize personal quick-reference notes:
 
 ```text
 /ask-pi notes
 ```
 
-个人速查笔记会写入：
+The notes are stored at:
 
 ```text
 ~/.pi/agent/ask-pi/notes.md
 ```
 
-## 浮窗快捷键
+## Overlay shortcuts
 
-| 按键 | 操作 |
+| Key | Action |
 | --- | --- |
-| `↑` / `↓` | 选择推荐命令；没有推荐项时滚动回答正文 |
-| `Enter` / `1`–`9` | 将选中的命令填入 Pi 主输入框并关闭浮窗 |
-| `j` / `k` | 向上 / 向下滚动回答 |
-| `PageUp` / `PageDown` | 按页滚动回答 |
-| `f` / `Tab` | 在侧通道中继续追问 |
-| `s` / `Ctrl+S` | 保存本次问答为本地展示卡片，不进入主模型上下文 |
-| `Esc` / `q` | 关闭浮窗 |
+| `Up` / `Down` | Select a recommended command; scroll the answer when there are no recommendations |
+| `Enter` / `1`-`9` | Fill the selected command into Pi's main editor and close the overlay |
+| `j` / `k` | Scroll the answer down / up |
+| `PageUp` / `PageDown` | Scroll the answer one page |
+| `f` / `Tab` | Ask a follow-up in the side channel |
+| `s` / `Ctrl+S` | Save this exchange as a local display card without adding it to the main model context |
+| `Esc` / `q` | Close the overlay |
 
-## 工作原理
+## How it works
 
-1. 收集当前会话的内置命令、扩展命令、skills、工具和已安装包。
-2. 由当前模型根据问题匹配能力目录。
-3. 对需要细节的能力，读取白名单内的文档。
-4. 输出结论，并校验 `### 推荐入口` 中的命令是否真实存在。
-5. 在浮窗中选择推荐项后，可直接填入主输入框。
+1. Collect the current session's built-in commands, extension commands, skills, tools, and installed packages.
+2. Match the question to the capability catalog with the selected model.
+3. Read allowlisted documents for capabilities that require detailed information.
+4. Return advice and validate commands under `### Recommended entry points` against the live catalog.
+5. Let the user fill a selected recommendation directly into the main editor.
 
-文档读取经过路径和目录白名单限制，不会读取任意绝对路径或目录之外的文件。
+Document reads are restricted by path and directory allowlists. ask-pi does not read arbitrary absolute paths or files outside registered roots.
 
-## 开发与测试
-
-克隆仓库并进入目录：
+## Development and tests
 
 ```bash
 git clone https://github.com/TAOMA-06/ask-pi.git
@@ -97,16 +99,16 @@ cd ask-pi
 npm test
 ```
 
-测试使用 Node.js 内置测试运行器，覆盖能力目录发现、文档读取白名单、侧通道工具调用、建议校验和快捷操作。
+Tests use Node.js's built-in test runner and cover capability discovery, document allowlisting, side-channel tool use, recommendation validation, and shortcuts.
 
-## 贡献
+## Contributing
 
-欢迎提交 Issue 和 Pull Request。提交前请运行：
+Issues and pull requests are welcome. Run this before submitting:
 
 ```bash
 npm test
 ```
 
-## 许可证
+## License
 
-本项目采用 [MIT License](LICENSE) 开源。
+This project is licensed under the [MIT License](LICENSE).

@@ -1,3 +1,5 @@
+import type { AskPiLocale } from "./i18n.ts";
+
 export type CommandKind = "builtin" | "extension" | "skill" | "prompt";
 
 export interface BuiltinCommandEntry {
@@ -53,6 +55,7 @@ export interface InstalledPackageInfo {
 }
 
 export interface RuntimeCapabilitySnapshot {
+	locale: AskPiLocale;
 	cwd: string;
 	agentDir: string;
 	notesPath: string;
@@ -87,6 +90,7 @@ export interface AskPiTurn {
 }
 
 export interface AskPiSavedCardData {
+	locale?: AskPiLocale;
 	question: string;
 	answer: string;
 	commands: string[];

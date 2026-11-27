@@ -97,6 +97,7 @@ function buildTestFixture() {
 	);
 
 	const snapshot = collectCapabilitySnapshot({
+		locale: "zh",
 		cwd,
 		agentDir,
 		commands: [
@@ -159,6 +160,26 @@ test("extractRecommendedActions validates against real commands, normalizes skil
 		);
 		assert.equal(formatCommandForEditor(actions[0]), "/permission-mode");
 		assert.equal(formatCommandForEditor(actions[1]), "/skill:diagnosing-bugs ");
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test("extractRecommendedActions recognizes the English recommendation section", () => {
+	const fixture = buildTestFixture();
+	try {
+		const answer = [
+			"Use the installed permission command.",
+			"",
+			"### Recommended entry points",
+			"- `/permission-mode advanced-secure` — Switch review mode",
+			"- `/security` — Inspect the active policy",
+		].join("\n");
+
+		assert.deepEqual(
+			extractRecommendedActions(answer, fixture.snapshot).map((action) => action.command),
+			["/permission-mode advanced-secure", "/security"],
+		);
 	} finally {
 		fixture.cleanup();
 	}
@@ -335,6 +356,37 @@ test("runAdvisorTurn rejects unallowlisted doc_id safely and handles abort / max
 		const sysPrompt = buildAdvisorSystemPrompt(fixture.snapshot);
 		assert.match(sysPrompt, /read_capability_doc/);
 		assert.match(sysPrompt, /### 推荐入口/);
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test("English is the default distribution language while Chinese questions request Chinese advice", async () => {
+	const fixture = buildTestFixture();
+	try {
+		const englishPrompt = buildAdvisorSystemPrompt(fixture.snapshot, "en");
+		assert.match(englishPrompt, /Recommended entry points/);
+		assert.match(englishPrompt, /## Current environment/);
+
+		const locales: string[] = [];
+		for (const question of ["How do I change permission mode?", "怎么切换权限模式？"]) {
+			await runAdvisorTurn({
+				model: makeFakeModel(),
+				modelRegistry: {
+					streamSimple(_model, context) {
+						locales.push(context.systemPrompt.includes("Recommended entry points") ? "en" : "zh");
+						return createFakeStream(
+							[],
+							makeAssistantMessage([{ type: "text", text: "No detailed workflow is needed." }]),
+						) as never;
+					},
+				},
+				snapshot: fixture.snapshot,
+				history: [],
+				question,
+			});
+		}
+		assert.deepEqual(locales, ["en", "zh"]);
 	} finally {
 		fixture.cleanup();
 	}

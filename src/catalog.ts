@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { SlashCommandInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { BUILTIN_COMMANDS } from "./builtins.ts";
+import { type AskPiLocale, defaultAskPiLocale, localized } from "./i18n.ts";
 import type {
 	CapabilityDocEntry,
 	CommandKind,
@@ -28,7 +29,18 @@ const SELF_COMMAND_NAME = "ask-pi";
 const MAX_SHORTCUT_SCAN_BYTES = 50 * 1024;
 const DOC_CANDIDATE_NAMES = ["llms.txt", "README_zh.md", "README.zh-CN.md", "README.md", "readme.md", "package.json"];
 
-const STARTER_NOTES = `# ask-pi 个人速查笔记
+const STARTER_NOTES_EN = `# ask-pi personal quick-reference notes
+
+> These notes are automatically supplied to \`/ask-pi\` as background context.
+> Record your preferred shortcuts, workflows, and plugin usage reminders here.
+
+## Examples (edit or remove as needed)
+- \`alt+s\`: open the prompt snippet menu (\`/snippets\`)
+- \`alt+a\`: open task sticky notes (\`/anchor\`)
+- For repeated permission prompts or blocks, try \`/permission-mode\` and \`/security\`
+`;
+
+const STARTER_NOTES_ZH = `# ask-pi 个人速查笔记
 
 > 这份笔记会自动提供给 \`/ask-pi\` 作为背景参考。
 > 在这里记录你的常用快捷键、个人偏好流程、或者插件使用备忘。
@@ -40,6 +52,7 @@ const STARTER_NOTES = `# ask-pi 个人速查笔记
 `;
 
 export interface CollectSnapshotInput {
+	locale?: AskPiLocale;
 	cwd: string;
 	agentDir: string;
 	commands: readonly SlashCommandInfo[];
@@ -64,15 +77,19 @@ export function getNotesFilePath(agentDir: string): string {
 	return join(agentDir, NOTES_DIR_NAME, NOTES_FILE_NAME);
 }
 
-export function ensureNotesFile(agentDir: string): { path: string; created: boolean; content: string } {
+export function ensureNotesFile(
+	agentDir: string,
+	locale: AskPiLocale = defaultAskPiLocale(),
+): { path: string; created: boolean; content: string } {
 	const notesPath = getNotesFilePath(agentDir);
 	const dir = dirname(notesPath);
 	if (!existsSync(dir)) {
 		mkdirSync(dir, { recursive: true });
 	}
 	if (!existsSync(notesPath)) {
-		writeFileSync(notesPath, STARTER_NOTES, "utf8");
-		return { path: notesPath, created: true, content: STARTER_NOTES };
+		const starterNotes = locale === "zh" ? STARTER_NOTES_ZH : STARTER_NOTES_EN;
+		writeFileSync(notesPath, starterNotes, "utf8");
+		return { path: notesPath, created: true, content: starterNotes };
 	}
 	try {
 		return { path: notesPath, created: false, content: readFileSync(notesPath, "utf8") };
@@ -318,10 +335,16 @@ function registerPackageDocs(
 }
 
 export function collectCapabilitySnapshot(input: CollectSnapshotInput): RuntimeCapabilitySnapshot {
+	const locale = input.locale ?? defaultAskPiLocale();
 	const registry = createDocRegistry();
-	const notes = ensureNotesFile(input.agentDir);
+	const notes = ensureNotesFile(input.agentDir, locale);
 	if (notes.content.trim().length > 0) {
-		registry.register("notes", "个人速查笔记 (notes.md)", "notes", notes.path);
+		registry.register(
+			"notes",
+			localized(locale, "Personal quick-reference notes (notes.md)", "个人速查笔记 (notes.md)"),
+			"notes",
+			notes.path,
+		);
 	}
 
 	const stopDirs = [
@@ -500,6 +523,7 @@ export function collectCapabilitySnapshot(input: CollectSnapshotInput): RuntimeC
 	}));
 
 	return {
+		locale,
 		cwd: input.cwd,
 		agentDir: input.agentDir,
 		notesPath: notes.path,
@@ -529,7 +553,11 @@ export function readAllowlistedDoc(
 		return {
 			ok: false,
 			id: docId,
-			error: `未登记的文档 ID "${docId}"。只能读取目录中列出的 doc_id。`,
+			error: localized(
+				snapshot.locale,
+				`Unregistered document ID "${docId}". Only doc_ids listed in the catalog can be read.`,
+				`未登记的文档 ID "${docId}"。只能读取目录中列出的 doc_id。`,
+			),
 		};
 	}
 
@@ -559,7 +587,11 @@ export function readAllowlistedDoc(
 				ok: true,
 				id: entry.id,
 				title: entry.title,
-				content: `${content.slice(0, maxChars)}\n\n[已截断，原长 ${content.length} 字符]`,
+				content: `${content.slice(0, maxChars)}\n\n${localized(
+					snapshot.locale,
+					`[Truncated; original length ${content.length} characters]`,
+					`[已截断，原长 ${content.length} 字符]`,
+				)}`,
 				truncated: true,
 			};
 		}
@@ -575,81 +607,94 @@ export function readAllowlistedDoc(
 		return {
 			ok: false,
 			id: docId,
-			error: `读取文档失败: ${err instanceof Error ? err.message : String(err)}`,
+			error: localized(
+				snapshot.locale,
+				`Failed to read document: ${err instanceof Error ? err.message : String(err)}`,
+				`读取文档失败: ${err instanceof Error ? err.message : String(err)}`,
+			),
 		};
 	}
 }
 
 export function formatCatalogForPrompt(snapshot: RuntimeCapabilitySnapshot): string {
 	const sections: string[] = [];
+	const locale = snapshot.locale;
 
 	sections.push([
-		"## 当前环境状态",
-		`- 工作目录 (cwd): ${snapshot.cwd}`,
-		`- 当前模型: ${snapshot.modelLabel}`,
-		`- Thinking 级别: ${snapshot.thinkingLevel}`,
-		`- 上下文用量: ${snapshot.contextUsageSummary}`,
+		localized(locale, "## Current environment", "## 当前环境状态"),
+		`${localized(locale, "- Working directory (cwd):", "- 工作目录 (cwd):")} ${snapshot.cwd}`,
+		`${localized(locale, "- Current model:", "- 当前模型:")} ${snapshot.modelLabel}`,
+		`${localized(locale, "- Thinking level:", "- Thinking 级别:")} ${snapshot.thinkingLevel}`,
+		`${localized(locale, "- Context usage:", "- 上下文用量:")} ${snapshot.contextUsageSummary}`,
 	].join("\n"));
 
 	if (snapshot.notesContent.trim()) {
 		const notesCap = 3500;
 		const notesBody = snapshot.notesContent.trim().length > notesCap
-			? `${snapshot.notesContent.trim().slice(0, notesCap)}\n...[notes.md 已截断，可用 doc_id: notes 查看]`
+			? `${snapshot.notesContent.trim().slice(0, notesCap)}\n...${localized(
+				locale,
+				"[notes.md truncated; use doc_id: notes to read more]",
+				"[notes.md 已截断，可用 doc_id: notes 查看]",
+			)}`
 			: snapshot.notesContent.trim();
-		sections.push(`## 用户个人速查笔记 (${snapshot.notesPath})\n${notesBody}`);
+		sections.push(`${localized(locale, "## User quick-reference notes", "## 用户个人速查笔记")} (${snapshot.notesPath})\n${notesBody}`);
 	}
 
 	const builtinLines = snapshot.builtins.map((b) => {
 		const hint = b.argumentHint ? ` ${b.argumentHint}` : "";
 		return `- \`/${b.name}${hint}\` [${b.category}]: ${b.description}`;
 	});
-	sections.push(`## Pi 内置斜杠命令 (${snapshot.builtins.length})\n${builtinLines.join("\n")}`);
+	sections.push(`${localized(locale, "## Pi built-in slash commands", "## Pi 内置斜杠命令")} (${snapshot.builtins.length})\n${builtinLines.join("\n")}`);
 
 	if (snapshot.extensionCommands.length > 0) {
 		const extLines = snapshot.extensionCommands.map((cmd) => {
 			const docs = cmd.docIds.length > 0 ? ` (docs: ${cmd.docIds.slice(0, 3).join(", ")})` : "";
-			const desc = cmd.description || "无描述";
+			const desc = cmd.description || localized(locale, "No description", "无描述");
 			return `- \`/${cmd.name}\`: ${desc}${docs}`;
 		});
-		sections.push(`## 已安装插件斜杠命令 (${snapshot.extensionCommands.length})\n${extLines.join("\n")}`);
+		sections.push(`${localized(locale, "## Installed extension commands", "## 已安装插件斜杠命令")} (${snapshot.extensionCommands.length})\n${extLines.join("\n")}`);
 	}
 
 	if (snapshot.promptTemplates.length > 0) {
 		const promptLines = snapshot.promptTemplates.map(
-			(p) => `- \`/${p.name}\`: ${p.description || "Prompt 模板"}`,
+			(p) => `- \`/${p.name}\`: ${p.description || localized(locale, "Prompt template", "Prompt 模板")}`,
 		);
-		sections.push(`## Prompt 模板 (${snapshot.promptTemplates.length})\n${promptLines.join("\n")}`);
+		sections.push(`${localized(locale, "## Prompt templates", "## Prompt 模板")} (${snapshot.promptTemplates.length})\n${promptLines.join("\n")}`);
 	}
 
 	if (snapshot.skills.length > 0) {
 		const skillLines = snapshot.skills.map((s) => {
 			const docs = s.docIds.length > 0 ? ` (docs: ${s.docIds.join(", ")})` : "";
-			return `- \`/${s.commandName}\`: ${s.description || "无描述"}${docs}`;
+			return `- \`/${s.commandName}\`: ${s.description || localized(locale, "No description", "无描述")}${docs}`;
 		});
-		sections.push(`## 已加载 Skills (${snapshot.skills.length})\n${skillLines.join("\n")}`);
+		sections.push(`${localized(locale, "## Loaded skills", "## 已加载 Skills")} (${snapshot.skills.length})\n${skillLines.join("\n")}`);
 	}
 
 	if (snapshot.packages.length > 0) {
 		const pkgLines = snapshot.packages.map((p) => {
-			const cmds = p.commands.length > 0 ? ` | 命令: ${p.commands.map((c) => `/${c}`).join(", ")}` : " | 无独立斜杠命令";
-			const shortcuts = p.shortcuts.length > 0 ? ` | 快捷键: ${p.shortcuts.join(", ")}` : "";
+			const cmds = p.commands.length > 0
+				? ` | ${localized(locale, "Commands:", "命令:")} ${p.commands.map((c) => `/${c}`).join(", ")}`
+				: ` | ${localized(locale, "No standalone slash command", "无独立斜杠命令")}`;
+			const shortcuts = p.shortcuts.length > 0
+				? ` | ${localized(locale, "Shortcuts:", "快捷键:")} ${p.shortcuts.join(", ")}`
+				: "";
 			const docs = p.docIds.length > 0 ? ` | docs: ${p.docIds.slice(0, 4).join(", ")}` : "";
 			const desc = p.description ? ` — ${p.description}` : "";
 			return `- **${p.name}**${desc}${cmds}${shortcuts}${docs}`;
 		});
-		sections.push(`## 已安装扩展包 / 被动增强插件 (${snapshot.packages.length})\n${pkgLines.join("\n")}`);
+		sections.push(`${localized(locale, "## Installed packages / passive enhancements", "## 已安装扩展包 / 被动增强插件")} (${snapshot.packages.length})\n${pkgLines.join("\n")}`);
 	}
 
 	if (snapshot.tools.length > 0) {
 		const activeNames = snapshot.tools.filter((t) => t.active).map((t) => t.name);
 		const inactiveNames = snapshot.tools.filter((t) => !t.active).map((t) => t.name);
 		const toolLines = [
-			`- 当前活跃工具 (${activeNames.length}): ${activeNames.join(", ") || "无"}`,
+			`${localized(locale, "- Active tools", "- 当前活跃工具")} (${activeNames.length}): ${activeNames.join(", ") || localized(locale, "none", "无")}`,
 		];
 		if (inactiveNames.length > 0) {
-			toolLines.push(`- 其它已注册/延迟工具 (${inactiveNames.length}): ${inactiveNames.join(", ")}`);
+			toolLines.push(`${localized(locale, "- Other registered/lazy tools", "- 其它已注册/延迟工具")} (${inactiveNames.length}): ${inactiveNames.join(", ")}`);
 		}
-		sections.push(`## 当前可用工具\n${toolLines.join("\n")}`);
+		sections.push(`${localized(locale, "## Available tools", "## 当前可用工具")}\n${toolLines.join("\n")}`);
 	}
 
 	return sections.join("\n\n");
